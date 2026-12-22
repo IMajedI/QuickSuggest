@@ -18,6 +18,7 @@ public sealed class TrayManager : IDisposable
     private readonly Action _onClearPersonal;
     private readonly Action<bool> _onRamOnlyChanged;
     private readonly Action _onReloadDictionaries;
+    private readonly Action _onManageLanguages;
 
     private ToolStripMenuItem _enabledItem = null!;
     private ToolStripMenuItem _langMenu = null!;
@@ -32,6 +33,7 @@ public sealed class TrayManager : IDisposable
         Action onClearPersonal,
         Action<bool> onRamOnlyChanged,
         Action onReloadDictionaries,
+        Action onManageLanguages,
         Action onExit)
     {
         _settings = settings;
@@ -41,6 +43,7 @@ public sealed class TrayManager : IDisposable
         _onClearPersonal = onClearPersonal;
         _onRamOnlyChanged = onRamOnlyChanged;
         _onReloadDictionaries = onReloadDictionaries;
+        _onManageLanguages = onManageLanguages;
         _onExit = onExit;
 
         _activeIcon = CreateTrayIcon(active: true);
@@ -83,7 +86,11 @@ public sealed class TrayManager : IDisposable
         if (datasets.Count > 0)
             _langMenu.DropDownItems.Add(new ToolStripSeparator());
 
-        var addCustom = new ToolStripMenuItem("Add Language / Dialect Dataset Folder...");
+        var manageBtn = new ToolStripMenuItem("Manage Languages & Dialects (Add / Remove)...");
+        manageBtn.Click += (_, _) => _onManageLanguages();
+        _langMenu.DropDownItems.Add(manageBtn);
+
+        var addCustom = new ToolStripMenuItem("Open Custom Datasets Folder...");
         addCustom.Click += (_, _) =>
         {
             Directory.CreateDirectory(AppSettings.UserDictionariesDir);

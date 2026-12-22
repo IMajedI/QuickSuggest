@@ -110,6 +110,103 @@ public sealed class LanguageEngine
         }
     }
 
+    public bool IsUserDataset(DatasetDescriptor ds)
+    {
+        if (string.IsNullOrEmpty(_userDir)) return false;
+        string fullUser = Path.GetFullPath(_userDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string fullFile = Path.GetFullPath(ds.FilePath);
+        return fullFile.StartsWith(fullUser, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Imports a .txt wordlist file into the user datasets folder (%APPDATA%\QuickSuggest\dictionaries\)
+    /// under the specified dataset ID (e.g. "fr", "es", "ar_egyptian") and hot-reloads immediately.
+    /// </summary>
+    public bool ImportDataset(string sourceFilePath, string datasetId, AppSettings settings, out string error)
+    {
+        error = string.Empty;
+        try
+        {
+            string cleanId = SanitizeDatasetId(datasetId);
+            if (string.IsNullOrEmpty(cleanId))
+            {
+                error = "Invalid dataset ID. Use letters, numbers, underscores, or hyphens (e.g. fr, es, ar_egyptian).";
+                return false;
+            }
+            if (!File.Exists(sourceFilePath))
+            {
+                error = "Selected file does not exist.";
+                return false;
+            }
+
+            Directory.CreateDirectory(_userDir);
+            string destPath = Path.Combine(_userDir, cleanId + ".txt");
+            File.Copy(sourceFilePath, destPath, overwrite: true);
+            settings.SetDatasetEnabled(cleanId, true);
+            settings.Save();
+            ReloadDatasets(settings);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Removes an installed language or dialect dataset file from disk and hot-reloads.
+    /// </summary>
+    public bool RemoveDataset(DatasetDescriptor ds, AppSettings settings, out string error)
+    {
+        error = string.Empty;
+        try
+        {
+            if (File.Exists(ds.FilePath))
+                File.Delete(ds.FilePath);
+
+            // Also remove a bundled copy with the same ID if a user override was deleted?
+            // Keep it predictable: only delete the exact file represented by ds.FilePath.
+            settings.DisabledDatasets.Remove(ds.Id);
+            settings.Save();
+            ReloadDatasets(settings);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = $"Could not delete '{ds.FilePath}': {ex.Message}";
+            return false;
+        }
+    }
+
+    public static string SuggestDatasetIdFromFilename(string filePath)
+    {
+        string raw = Path.GetFileNameWithoutExtension(filePath).Trim().ToLowerInvariant();
+        // Clean common FrequencyWords suffixes like "fr_50k", "es_full", "tr_50k" -> "fr", "es", "tr"
+        foreach (string suffix in new[] { "_50k", "_full", "_100k", "_80k", "-100k", "-50k" })
+        {
+            if (raw.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && raw.Length > suffix.Length)
+            {
+                raw = raw.Substring(0, raw.Length - suffix.Length);
+                break;
+            }
+        }
+        return SanitizeDatasetId(raw);
+    }
+
+    public static string SanitizeDatasetId(string raw)
+    {
+        var sb = new StringBuilder(raw.Length);
+        foreach (char c in raw.Trim().ToLowerInvariant())
+        {
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c is '_' or '-')
+                sb.Append(c);
+            else if (c == ' ')
+                sb.Append('_');
+        }
+        return sb.ToString().Trim('_', '-');
+    }
+
     public void LoadDictionaries(string bundledDir, AppSettings settings, string? userDir = null, bool ramOnlyPersonal = false)
     {
         _bundledDir = bundledDir;

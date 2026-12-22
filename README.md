@@ -11,7 +11,7 @@ Windows' built-in hardware keyboard text suggestions rely on TSF (`TextInputHost
 - Universal replacement via `SendInput` (`VK_DELETE` + `VK_BACK` + `KEYEVENTF_UNICODE`), working identically across Electron, browsers, terminals, and Win32 apps.
 
 ## Features
-- **Plug-and-play languages & dialects:** Ships with **German (`de`)**, **English (`en`)**, **Arabic (`ar`)**, and **Syrian/Levantine spoken Arabic (`ar_syrian`)** — drop in **any** language or dialect `.txt` wordlist (`fr.txt`, `es.txt`, `tr.txt`, `ar_egyptian.txt`, `fa.txt`, `ru.txt`, etc.) and reload from the tray menu! See [HOW_TO_ADD_LANGUAGES.md](dictionaries/HOW_TO_ADD_LANGUAGES.md).
+- **Plug-and-play languages & dialects manager:** Choose which languages & dialects to install right inside the Windows Setup wizard (**English**, **German**, **Arabic**, **Syrian/Levantine Dialect**), and **add, enable, disable, or remove** any `.txt` language or dialect anytime via the built-in **Manage Languages & Dialects** window in the tray menu! See [HOW_TO_ADD_LANGUAGES.md](dictionaries/HOW_TO_ADD_LANGUAGES.md).
 - **Automatic RTL & script detection:** Seamless Left-to-Right / Right-to-Left switching and Arabic orthographic normalization (`انا` → `أنا`, `المانيا` → `ألمانيا`, `مدرسه` → `مدرسة`).
 - **Mid-word editing:** Move inside a word with `←`/`→`, delete with `Backspace`/`Delete`, or click into an existing word — suggestions stay alive and replace both sides of your cursor cleanly.
 - **Smart domain-agnostic personal memory (encrypted):**
@@ -23,8 +23,8 @@ Windows' built-in hardware keyboard text suggestions rely on TSF (`TextInputHost
 - **Privacy & Fullscreen Auto-Pause guard:** Automatically skips Windows password fields, password managers (1Password, Bitwarden, KeePass, KeePassXC, LastPass, Dashlane, Proton Pass, Enpass, NordPass, Authy), credit card numbers (Luhn check), 4/6-digit PINs/OTPs, and API keys. Automatically goes **100% passthrough in DirectX fullscreen and borderless full-monitor applications** (plus any process you add to `excluded_apps.txt`) so keys and `SendInput` never interfere with fullscreen apps.
 
 ## Installation (Windows 10 / 11 x64)
-1. Download **`QuickSuggest-Setup-1.0.1.exe`** (or the portable `.zip`) from the [Releases](../../releases) page.
-2. Run the installer (no admin rights or `.NET` runtime required — fully self-contained!).
+1. Download **`QuickSuggest-Setup-1.1.0.exe`** (or the portable `.zip`) from the [Releases](../../releases) page.
+2. Run the installer, pick the **Languages & Dialects** you want (no admin rights or `.NET` runtime required — fully self-contained!).
 3. *(Optional)* Right-click the blue **Q** tray icon → **Windows Typing Settings...** to turn off Windows' overlapping built-in hardware keyboard suggestions.
 
 ## Keyboard & Mouse Controls
@@ -38,8 +38,8 @@ Windows' built-in hardware keyboard text suggestions rely on TSF (`TextInputHost
 | Dismiss for current word | **`Esc`** |
 | Pause / resume globally | **`Ctrl + Shift + Space`** |
 
-## Adding Languages & Dialects
-Drop any UTF-8 `word frequency` `.txt` file into `%APPDATA%\QuickSuggest\dictionaries\` and click **Languages & Dialects → Reload Datasets** in the tray menu. Full guide: [dictionaries/HOW_TO_ADD_LANGUAGES.md](dictionaries/HOW_TO_ADD_LANGUAGES.md).
+## Managing, Adding & Removing Languages / Dialects
+Right-click the blue **Q** tray icon → **Languages & Dialects → Manage Languages & Dialects (Add / Remove)...** to toggle datasets on/off, import any `.txt` wordlist via file picker, or remove datasets cleanly. Full format guide: [dictionaries/HOW_TO_ADD_LANGUAGES.md](dictionaries/HOW_TO_ADD_LANGUAGES.md).
 
 ## Build from Source
 Requires **.NET 8 SDK** (and optionally **Inno Setup 6** to build the Windows installer):

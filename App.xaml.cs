@@ -15,6 +15,7 @@ public partial class App : System.Windows.Application
     private InputTracker _tracker = null!;
     private SuggestionWindow _popup = null!;
     private TrayManager _tray = null!;
+    private LanguageManagerWindow? _langManager;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -81,11 +82,13 @@ public partial class App : System.Windows.Application
                     Dispatcher.BeginInvoke(() =>
                     {
                         _tray.RefreshLanguageMenu();
+                        _langManager?.RenderList();
                         int enabledCount = _engine.DiscoveredDatasets.Count(d => _settings.IsDatasetEnabled(d.Id));
                         _tray.ShowBalloon("Dictionaries Reloaded", $"{enabledCount} dataset(s) active.");
                     });
                 });
             },
+            onManageLanguages: () => Dispatcher.BeginInvoke(OpenLanguageManager),
             onExit: () =>
             {
                 _engine.SavePersonalDictionary();
@@ -115,12 +118,37 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _langManager?.Close();
         _tracker?.Dispose();
         _tray?.Dispose();
         _engine?.SavePersonalDictionary();
         _singleInstanceMutex?.ReleaseMutex();
         _singleInstanceMutex?.Dispose();
         base.OnExit(e);
+    }
+
+    private void OpenLanguageManager()
+    {
+        if (_langManager != null && _langManager.IsLoaded)
+        {
+            _langManager.RenderList();
+            if (_langManager.WindowState == WindowState.Minimized)
+                _langManager.WindowState = WindowState.Normal;
+            _langManager.Activate();
+            return;
+        }
+
+        _langManager = new LanguageManagerWindow(
+            _settings,
+            _engine,
+            onDatasetsChanged: () =>
+            {
+                _tracker.ResetState();
+                _tray.RefreshLanguageMenu();
+            });
+        _langManager.Closed += (_, _) => _langManager = null;
+        _langManager.Show();
+        _langManager.Activate();
     }
 
     private static string FindDictionariesDirectory()
