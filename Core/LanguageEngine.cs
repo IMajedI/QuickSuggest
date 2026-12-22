@@ -10,6 +10,10 @@ public enum ScriptFamily
     Cyrillic,
     Hebrew,
     Greek,
+    Armenian,
+    Georgian,
+    Devanagari,
+    Bengali,
     Other
 }
 
@@ -73,8 +77,34 @@ public sealed class LanguageEngine
         ["da"] = "Dansk",
         ["fi"] = "Suomi",
         ["cs"] = "Čeština",
+        ["sk"] = "Slovenčina",
+        ["sl"] = "Slovenščina",
         ["ro"] = "Română",
-        ["hu"] = "Magyar"
+        ["hu"] = "Magyar",
+        ["bg"] = "Български",
+        ["hr"] = "Hrvatski",
+        ["sr"] = "Српски",
+        ["bs"] = "Bosanski",
+        ["sq"] = "Shqip",
+        ["id"] = "Bahasa Indonesia",
+        ["ms"] = "Bahasa Melayu",
+        ["vi"] = "Tiếng Việt",
+        ["tl"] = "Tagalog",
+        ["hi"] = "हिन्दी",
+        ["bn"] = "বাংলা",
+        ["ca"] = "Català",
+        ["eu"] = "Euskara",
+        ["gl"] = "Galego",
+        ["et"] = "Eesti",
+        ["lv"] = "Latviešu",
+        ["lt"] = "Lietuvių",
+        ["is"] = "Íslenska",
+        ["ka"] = "ქართული",
+        ["hy"] = "Հայերեն",
+        ["kk"] = "Қазақша",
+        ["mk"] = "Македонски",
+        ["af"] = "Afrikaans",
+        ["eo"] = "Esperanto"
     };
 
     // Maps Windows PRIMARYLANGID (from GetKeyboardLayout) to base language code
@@ -298,11 +328,31 @@ public sealed class LanguageEngine
         foreach (string filePath in filePaths)
         {
             if (!File.Exists(filePath)) continue;
+
+            // Detect raw small-count dialect dumps (e.g. direct installer downloads of Arabic dialect frequency lists)
+            // so their counts scale naturally alongside large MSA/FrequencyWords corpora.
+            bool isSupplementFile = Path.GetFileNameWithoutExtension(filePath).Contains('_');
+            long fileScale = 1;
+            if (isSupplementFile)
+            {
+                long fileMax = 0;
+                int probe = 0;
+                foreach (string probeLine in File.ReadLines(filePath, Encoding.UTF8))
+                {
+                    if (string.IsNullOrWhiteSpace(probeLine) || probeLine.StartsWith('#')) continue;
+                    int s = probeLine.IndexOfAny(new[] { ' ', '\t' });
+                    if (s > 0 && long.TryParse(probeLine.AsSpan(s + 1).Trim(), out long pc) && pc > fileMax)
+                        fileMax = pc;
+                    if (++probe >= 200) break;
+                }
+                if (fileMax > 0 && fileMax < 10_000)
+                    fileScale = 600;
+            }
+
             foreach (string line in File.ReadLines(filePath, Encoding.UTF8))
             {
                 if (string.IsNullOrWhiteSpace(line) || line.StartsWith('#')) continue;
 
-                // Support both "word count" and "word\tcount" (and bare "word" lines with default frequency 1000)
                 int sep = line.IndexOfAny(new[] { ' ', '\t' });
                 string display;
                 long count;
@@ -318,7 +368,16 @@ public sealed class LanguageEngine
                     count = 1000;
                 }
 
+                if (fileScale > 1)
+                {
+                    if (count < 2) continue;
+                    count = Math.Min(900_000, count * fileScale);
+                }
+
                 if (display.Length == 0) continue;
+                display = display.Replace("\u0640", "");
+                if (display.Length < 2 && script == ScriptFamily.Arabic) continue;
+                if (!display.Any(char.IsLetter)) continue;
 
                 string key = NormalizeKey(display, script);
                 if (key.Length == 0) continue;
@@ -773,7 +832,15 @@ public sealed class LanguageEngine
                 return ScriptFamily.Cyrillic;
             if (c >= '\u0370' && c <= '\u03FF')
                 return ScriptFamily.Greek;
-            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '\u00C0' && c <= '\u024F'))
+            if (c >= '\u0530' && c <= '\u058F')
+                return ScriptFamily.Armenian;
+            if (c >= '\u10A0' && c <= '\u10FF')
+                return ScriptFamily.Georgian;
+            if (c >= '\u0900' && c <= '\u097F')
+                return ScriptFamily.Devanagari;
+            if (c >= '\u0980' && c <= '\u09FF')
+                return ScriptFamily.Bengali;
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '\u00C0' && c <= '\u024F') || (c >= '\u1E00' && c <= '\u1EFF'))
                 return ScriptFamily.Latin;
         }
         return ScriptFamily.Other;

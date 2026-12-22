@@ -13,12 +13,17 @@ public partial class LanguageManagerWindow : Window
     private readonly LanguageEngine _engine;
     private readonly Action _onDatasetsChanged;
 
+    private bool _showingCatalog;
+    private readonly HashSet<string> _downloadingIds = new(StringComparer.OrdinalIgnoreCase);
+
     private static readonly SolidColorBrush CardBg = new(System.Windows.Media.Color.FromRgb(40, 42, 50));
     private static readonly SolidColorBrush CardBorder = new(System.Windows.Media.Color.FromRgb(58, 61, 74));
     private static readonly SolidColorBrush BadgeBg = new(System.Windows.Media.Color.FromRgb(50, 54, 68));
     private static readonly SolidColorBrush DialectBadgeBg = new(System.Windows.Media.Color.FromRgb(48, 62, 102));
+    private static readonly SolidColorBrush InstalledBadgeBg = new(System.Windows.Media.Color.FromRgb(34, 78, 56));
     private static readonly SolidColorBrush PrimaryFg = new(System.Windows.Media.Color.FromRgb(242, 243, 248));
     private static readonly SolidColorBrush MutedFg = new(System.Windows.Media.Color.FromRgb(154, 160, 178));
+    private static readonly SolidColorBrush SectionHeaderFg = new(System.Windows.Media.Color.FromRgb(138, 168, 255));
 
     public LanguageManagerWindow(AppSettings settings, LanguageEngine engine, Action onDatasetsChanged)
     {
@@ -27,33 +32,63 @@ public partial class LanguageManagerWindow : Window
         _engine = engine;
         _onDatasetsChanged = onDatasetsChanged;
 
+        CatalogTabBtn.Content = $"Download Catalog ({LanguageCatalog.Entries.Count})";
         RenderList();
     }
 
     public void RenderList()
     {
-        DatasetsListPanel.Children.Clear();
-        var datasets = _engine.DiscoveredDatasets;
+        var installed = _engine.DiscoveredDatasets;
+        InstalledTabBtn.Content = $"Installed ({installed.Count})";
 
-        if (datasets.Count == 0)
+        InstalledTabBtn.Style = (Style)FindResource(_showingCatalog ? "TabBtnInactive" : "TabBtnActive");
+        CatalogTabBtn.Style = (Style)FindResource(_showingCatalog ? "TabBtnActive" : "TabBtnInactive");
+
+        string query = SearchBox.Text.Trim();
+        SearchPlaceholder.Visibility = string.IsNullOrEmpty(query) ? Visibility.Visible : Visibility.Collapsed;
+
+        DatasetsListPanel.Children.Clear();
+
+        if (_showingCatalog)
+            RenderCatalogView(installed, query);
+        else
+            RenderInstalledView(installed, query);
+    }
+
+    private void RenderInstalledView(IReadOnlyList<DatasetDescriptor> datasets, string query)
+    {
+        var filtered = datasets
+            .Where(d => string.IsNullOrEmpty(query)
+                || d.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || d.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || d.Script.ToString().Contains(query, StringComparison.OrdinalIgnoreCase))
+            // Keep Arabic & dialects right at the top!
+            .OrderBy(d => d.BaseLangCode.Equals("ar", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(d => d.BaseLangCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(d => d.IsDialectSupplement ? 1 : 0)
+            .ThenBy(d => d.Id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (filtered.Count == 0)
         {
             DatasetsListPanel.Children.Add(new TextBlock
             {
-                Text = "No language datasets installed yet. Click '+ Add Language / Dialect (.txt)...' below to add one.",
+                Text = datasets.Count == 0
+                    ? "No language datasets installed yet. Switch to 'Download Catalog' above to install Arabic, dialects, or world languages in 1 click."
+                    : $"No installed datasets match '{query}'. Switch to 'Download Catalog' to download it!",
                 Foreground = MutedFg,
                 FontSize = 13,
                 Margin = new Thickness(14, 18, 14, 18),
                 TextWrapping = TextWrapping.Wrap
             });
-            StatusLabel.Text = "0 datasets";
+            StatusLabel.Text = $"{datasets.Count} installed";
             return;
         }
 
-        int enabledCount = 0;
-        foreach (var ds in datasets)
+        int enabledCount = datasets.Count(d => _settings.IsDatasetEnabled(d.Id));
+        foreach (var ds in filtered)
         {
             bool enabled = _settings.IsDatasetEnabled(ds.Id);
-            if (enabled) enabledCount++;
 
             var rowGrid = new Grid();
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -75,12 +110,11 @@ public partial class LanguageManagerWindow : Window
             rowGrid.Children.Add(cb);
 
             var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-
             var titleRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
             titleRow.Children.Add(new TextBlock
             {
                 Text = ds.DisplayName,
-                FontSize = 14,
+                FontSize = 13.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = PrimaryFg,
                 VerticalAlignment = VerticalAlignment.Center
@@ -93,11 +127,7 @@ public partial class LanguageManagerWindow : Window
             if (LanguageEngine.IsRtlScript(ds.Script))
                 titleRow.Children.Add(CreatePillBadge("RTL", BadgeBg));
 
-            bool isUser = _engine.IsUserDataset(ds);
-            titleRow.Children.Add(CreatePillBadge(isUser ? "Custom" : "Bundled", BadgeBg));
-
             infoStack.Children.Add(titleRow);
-
             infoStack.Children.Add(new TextBlock
             {
                 Text = $"{ds.WordCount:N0} words  •  {ds.Script} script  •  {Path.GetFileName(ds.FilePath)}",
@@ -120,21 +150,149 @@ public partial class LanguageManagerWindow : Window
             Grid.SetColumn(removeBtn, 2);
             rowGrid.Children.Add(removeBtn);
 
-            var card = new Border
-            {
-                Child = rowGrid,
-                Background = CardBg,
-                BorderBrush = CardBorder,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(7),
-                Padding = new Thickness(12, 10, 12, 10),
-                Margin = new Thickness(4)
-            };
-
-            DatasetsListPanel.Children.Add(card);
+            DatasetsListPanel.Children.Add(CreateCard(rowGrid));
         }
 
         StatusLabel.Text = $"{enabledCount} of {datasets.Count} active";
+    }
+
+    private void RenderCatalogView(IReadOnlyList<DatasetDescriptor> installed, string query)
+    {
+        var installedById = installed.ToDictionary(d => d.Id, StringComparer.OrdinalIgnoreCase);
+
+        var filtered = LanguageCatalog.Entries
+            .Where(e => string.IsNullOrEmpty(query)
+                || e.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || e.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || e.Category.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (filtered.Count == 0)
+        {
+            DatasetsListPanel.Children.Add(new TextBlock
+            {
+                Text = $"No catalog entries match '{query}'. You can still import any custom .txt wordlist with '+ Import Local .txt...'.",
+                Foreground = MutedFg,
+                FontSize = 13,
+                Margin = new Thickness(14, 18, 14, 18),
+                TextWrapping = TextWrapping.Wrap
+            });
+            StatusLabel.Text = "0 matches";
+            return;
+        }
+
+        string? lastCategory = null;
+        foreach (var entry in filtered)
+        {
+            if (entry.Category != lastCategory)
+            {
+                lastCategory = entry.Category;
+                DatasetsListPanel.Children.Add(new TextBlock
+                {
+                    Text = lastCategory.ToUpperInvariant(),
+                    FontSize = 11,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = SectionHeaderFg,
+                    Margin = new Thickness(8, lastCategory == "Arabic & Dialects" ? 6 : 14, 8, 4)
+                });
+            }
+
+            bool isInstalled = installedById.TryGetValue(entry.Id, out var installedDs);
+            bool isDownloading = _downloadingIds.Contains(entry.Id);
+
+            var rowGrid = new Grid();
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var titleRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = entry.DisplayName,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = PrimaryFg,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            if (entry.IsDialect)
+                titleRow.Children.Add(CreatePillBadge("Dialect", DialectBadgeBg));
+            if (entry.IsRtl)
+                titleRow.Children.Add(CreatePillBadge("RTL", BadgeBg));
+            if (isInstalled)
+                titleRow.Children.Add(CreatePillBadge("Installed", InstalledBadgeBg));
+
+            infoStack.Children.Add(titleRow);
+            infoStack.Children.Add(new TextBlock
+            {
+                Text = $"ID: {entry.Id}  •  Open-source: {entry.SourceLabel}",
+                FontSize = 11.5,
+                Foreground = MutedFg,
+                Margin = new Thickness(0, 3, 0, 0)
+            });
+
+            Grid.SetColumn(infoStack, 0);
+            rowGrid.Children.Add(infoStack);
+
+            var actionPanel = new StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var capturedEntry = entry;
+            if (isDownloading)
+            {
+                actionPanel.Children.Add(new System.Windows.Controls.Button
+                {
+                    Content = "Downloading...",
+                    Style = (Style)FindResource("SecondaryBtn"),
+                    IsEnabled = false
+                });
+            }
+            else if (isInstalled)
+            {
+                var removeBtn = new System.Windows.Controls.Button
+                {
+                    Content = "Remove",
+                    Style = (Style)FindResource("DangerBtn")
+                };
+                var capturedDs = installedDs;
+                removeBtn.Click += (_, _) => RemoveDataset(capturedDs);
+                actionPanel.Children.Add(removeBtn);
+            }
+            else
+            {
+                var installBtn = new System.Windows.Controls.Button
+                {
+                    Content = "Download & Install",
+                    Style = (Style)FindResource("PrimaryBtn")
+                };
+                installBtn.Click += (_, _) => DownloadCatalogEntry(capturedEntry);
+                actionPanel.Children.Add(installBtn);
+            }
+
+            Grid.SetColumn(actionPanel, 1);
+            rowGrid.Children.Add(actionPanel);
+
+            DatasetsListPanel.Children.Add(CreateCard(rowGrid));
+        }
+
+        StatusLabel.Text = $"{filtered.Count} in catalog • {installed.Count} installed";
+    }
+
+    private static Border CreateCard(UIElement child)
+    {
+        return new Border
+        {
+            Child = child,
+            Background = CardBg,
+            BorderBrush = CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(12, 9, 12, 9),
+            Margin = new Thickness(4)
+        };
     }
 
     private static Border CreatePillBadge(string text, SolidColorBrush bg)
@@ -150,9 +308,34 @@ public partial class LanguageManagerWindow : Window
             {
                 Text = text,
                 FontSize = 10.5,
-                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(205, 212, 232))
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(215, 222, 238))
             }
         };
+    }
+
+    private async void DownloadCatalogEntry(CatalogEntry entry)
+    {
+        if (!_downloadingIds.Add(entry.Id))
+            return;
+
+        StatusLabel.Text = $"Downloading {entry.Id}...";
+        RenderList();
+
+        var (ok, wordCount, err) = await LanguageCatalog.DownloadAndInstallAsync(entry, _settings, _engine);
+        _downloadingIds.Remove(entry.Id);
+
+        if (!ok)
+        {
+            System.Windows.MessageBox.Show(this, $"Failed to install '{entry.DisplayName}':\n\n{err}", "Download Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            StatusLabel.Text = "Download failed";
+        }
+        else
+        {
+            StatusLabel.Text = $"Installed {entry.Id} ({wordCount:N0} words)";
+        }
+
+        RenderList();
+        _onDatasetsChanged();
     }
 
     private void ToggleDataset(DatasetDescriptor ds, bool enabled)
@@ -176,7 +359,7 @@ public partial class LanguageManagerWindow : Window
     {
         var result = System.Windows.MessageBox.Show(
             this,
-            $"Remove '{ds.DisplayName}' ({Path.GetFileName(ds.FilePath)})?\n\nThis deletes the dataset file from disk. You can re-add it anytime.",
+            $"Remove '{ds.DisplayName}' ({Path.GetFileName(ds.FilePath)})?\n\nYou can re-download it anytime from the Download Catalog tab.",
             "Remove Language / Dialect",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
@@ -191,13 +374,28 @@ public partial class LanguageManagerWindow : Window
             Dispatcher.BeginInvoke(() =>
             {
                 if (!ok)
-                {
                     System.Windows.MessageBox.Show(this, err, "Remove Failed", MessageBoxButton.OK, MessageBoxImage.Error);
-                }
                 RenderList();
                 _onDatasetsChanged();
             });
         });
+    }
+
+    private void OnInstalledTabClick(object sender, RoutedEventArgs e)
+    {
+        _showingCatalog = false;
+        RenderList();
+    }
+
+    private void OnCatalogTabClick(object sender, RoutedEventArgs e)
+    {
+        _showingCatalog = true;
+        RenderList();
+    }
+
+    private void OnSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        RenderList();
     }
 
     private void OnAddDatasetClick(object sender, RoutedEventArgs e)
@@ -224,9 +422,7 @@ public partial class LanguageManagerWindow : Window
             Dispatcher.BeginInvoke(() =>
             {
                 if (!ok)
-                {
                     System.Windows.MessageBox.Show(this, err, "Import Failed", MessageBoxButton.OK, MessageBoxImage.Error);
-                }
                 RenderList();
                 _onDatasetsChanged();
             });
@@ -314,11 +510,6 @@ public partial class LanguageManagerWindow : Window
         prompt.Loaded += (_, _) => box.Focus();
 
         return prompt.ShowDialog() == true ? result : null;
-    }
-
-    private void OnDownloadMoreClick(object sender, RoutedEventArgs e)
-    {
-        Process.Start(new ProcessStartInfo("https://github.com/hermitdave/FrequencyWords/tree/master/content/2018") { UseShellExecute = true });
     }
 
     private void OnOpenFolderClick(object sender, RoutedEventArgs e)
