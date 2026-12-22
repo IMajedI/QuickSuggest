@@ -226,16 +226,16 @@ public partial class App : System.Windows.Application
         mem.RecordIgnoredSuggestions(new[] { "Alex TypoMistake", "TypoMistake" }, weight: 3);
 
         mem.ObserveToken("Alex", endedSentence: false);
-        var namePrefix = mem.QueryPrefix("ale", isArabicInput: false, engine.GetWordRarity);
-        var nextAfterName = mem.PredictNextAfterSpace(4, engine.GetWordRarity);
-        var emailAuto = mem.QueryPrefix("alex@", isArabicInput: false, engine.GetWordRarity);
+        var namePrefix = mem.QueryPrefix("ale", isArabicInput: false, engine.GetWordRarity, engine.IsLikelyTypoOfCommonWord);
+        var nextAfterName = mem.PredictNextAfterSpace(4, engine.GetWordRarity, engine.IsLikelyTypoOfCommonWord);
+        var emailAuto = mem.QueryPrefix("alex@", isArabicInput: false, engine.GetWordRarity, engine.IsLikelyTypoOfCommonWord);
 
         bool stutterBlocked = !namePrefix.Any(x => x.Text.Equals("Alex Alex", StringComparison.OrdinalIgnoreCase))
             && !nextAfterName.Items.Any(x => x.Text.Equals("Alex", StringComparison.OrdinalIgnoreCase));
         bool typoFaded = !nextAfterName.Items.Any(x => x.Text.Contains("TypoMistake"));
 
         mem.ForgetSuggestion("Alex Miller");
-        bool forgetWorked = !mem.QueryPrefix("ale", isArabicInput: false, engine.GetWordRarity)
+        bool forgetWorked = !mem.QueryPrefix("ale", isArabicInput: false, engine.GetWordRarity, engine.IsLikelyTypoOfCommonWord)
             .Any(x => x.Text == "Alex Miller");
 
         // 4. Dormant 60-day decay + diverse category-free combos
@@ -273,6 +273,28 @@ public partial class App : System.Windows.Application
         bool hiddenOnShortPrefix = !shortQui.Items.Any(x => x.Text == "QuickSuggest");
         bool resurrectedOnTypo = typoQuiksugge.Items.Count > 0 && typoQuiksugge.Items[0].Text == "QuickSuggest";
         bool noCommonSpam = !ichPrefix.Items.Any(x => x.Text == "ich gehe");
+
+        // e) Typo Quarantine tests: repeated typos ("langues", "complate", "passirt") must NOT pollute suggestions,
+        //    while intentional custom lowercase slang typed 6+ times ("kinda") and capitalized names/emails stay intact!
+        for (int i = 0; i < 3; i++)
+        {
+            testEngine.Personal.ObserveToken("langues", endedSentence: true, customUnixTime: nowUnix);
+            testEngine.Personal.ObserveToken("complate", endedSentence: true, customUnixTime: nowUnix);
+            testEngine.Personal.ObserveToken("passirt", endedSentence: true, customUnixTime: nowUnix);
+        }
+        for (int i = 0; i < 6; i++)
+            testEngine.Personal.ObserveToken("kinda", endedSentence: true, customUnixTime: nowUnix);
+
+        var langTypoRes = testEngine.Suggest("langue", settings, 0x09, nowUnix);
+        var compTypoRes = testEngine.Suggest("compl", settings, 0x09, nowUnix);
+        var passTypoRes = testEngine.Suggest("passi", settings, 0x07, nowUnix);
+        var slangRes = testEngine.Suggest("kind", settings, 0x09, nowUnix);
+
+        bool languesQuarantined = !langTypoRes.Items.Any(x => x.Text.Equals("langues", StringComparison.OrdinalIgnoreCase));
+        bool complateQuarantined = !compTypoRes.Items.Any(x => x.Text.Equals("complate", StringComparison.OrdinalIgnoreCase));
+        bool passirtQuarantined = !passTypoRes.Items.Any(x => x.Text.Equals("passirt", StringComparison.OrdinalIgnoreCase));
+        bool intentionalSlangKept = slangRes.Items.Any(x => x.Text.Equals("kinda", StringComparison.OrdinalIgnoreCase));
+        lines.Add($"[TYPO] languesQuarantined={languesQuarantined} | complateQuarantined={complateQuarantined} | passirtQuarantined={passirtQuarantined} | intentionalSlang6xKept={intentionalSlangKept}");
 
         lines.Add($"[COMBO] 'Muste' => {string.Join(" | ", addrPrefix.Items.Select(x => x.Text))}");
         lines.Add($"[COMBO] 'Musterstrase' => {string.Join(" | ", addrTypo.Items.Select(x => x.Text))}");

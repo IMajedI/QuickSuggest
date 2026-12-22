@@ -18,13 +18,13 @@ Windows' built-in hardware keyboard text suggestions rely on TSF (`TextInputHost
 - **Smart domain-agnostic personal memory (encrypted):**
   - Learns frequent words, names, emails, phone numbers, and 2–3 token combos (`Musterstraße 2`, `Vitamin D`, `git commit`, `Alex Miller`, next-word predictions after Space) using a unified **Rarity (IDF) × Conditional Stickiness × Frecency** algorithm.
   - **Dormant fallback + personal fuzzy resurrection:** Unused words gently decay out of your way on short prefixes (`qui` → `quick`, `quite`), yet resurface automatically when you type a specific prefix or typo (`quiksugge` → `QuickSuggest`).
-  - **Stutter guard:** Automatically rejects repeated consecutive words (`hello hello`, `ich ich`).
+  - **Stutter & Typo Quarantine:** Automatically rejects repeated consecutive words (`hello hello`, `ich ich`) and quarantines accidental typos of common words (`langues` → `languages`, `complate` → `complete`, `passirt` → `passiert`) so your own repeated typos don't pollute suggestions — while leaving capitalized names, emails, phone numbers, dialects, and intentional custom words untouched.
   - **Encrypted at rest:** Stored locally in `%APPDATA%\QuickSuggest\` using **Windows DPAPI (`CurrentUser`)** + user-only NTFS folder permissions (plus optional **RAM-only mode** and 1-click **Clear Personal Memory**).
 - **Smart `@` email & web domain autocomplete:** Typing `alex@` immediately suggests popular email domains (`@gmail.com`, `@outlook.com`, `@icloud.com`, `@gmx.de`, `@web.de`, etc.).
 - **Privacy & Fullscreen Auto-Pause guard:** Automatically skips Windows password fields, password managers (1Password, Bitwarden, KeePass, KeePassXC, LastPass, Dashlane, Proton Pass, Enpass, NordPass, Authy), credit card numbers (Luhn check), 4/6-digit PINs/OTPs, and API keys. Automatically goes **100% passthrough in DirectX fullscreen and borderless full-monitor applications** (plus any process you add to `excluded_apps.txt`) so keys and `SendInput` never interfere with fullscreen apps.
 
 ## Installation (Windows 10 / 11 x64)
-1. Download **`QuickSuggest-Setup-1.2.0.exe`** (or the portable `.zip`) from the [Releases](../../releases) page.
+1. Download **`QuickSuggest-Setup-1.2.1.exe`** (or the portable `.zip`) from the [Releases](../../releases) page.
 2. Run the installer and check any **Arabic & Dialects** or **World Languages** you want — Setup fetches your chosen open-source datasets live during installation (no admin rights or `.NET` runtime required!).
 3. *(Optional)* Right-click the blue **Q** tray icon → **Windows Typing Settings...** to turn off Windows' overlapping built-in hardware keyboard suggestions.
 

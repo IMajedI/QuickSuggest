@@ -313,6 +313,7 @@ public sealed class PersonalMemory
         string rawInput,
         bool isArabicInput,
         Func<string, double>? getWordRarity = null,
+        Func<string, bool>? isLikelyTypo = null,
         long? customNowUnix = null)
     {
         var results = new List<SuggestionItem>();
@@ -356,6 +357,13 @@ public sealed class PersonalMemory
             bool isSpecial = ContainsSpecialTokenChar(text);
             bool isHighInfo = isSpecial || rarity >= 0.65 || (!textIsAr && text.Length >= 3 && char.IsUpper(text[0]));
 
+            // Typo Quarantine: unknown all-lowercase words that are 1-2 edits from a common dictionary word
+            // (e.g. "langues" -> "languages", "complate" -> "complete") must be explicitly accepted or typed 6+ times
+            // before surfacing as personal suggestions — keeping real names, emails, phones, and slang untouched!
+            bool quarantinedTypo = isLikelyTypo != null && entry.Accepts == 0 && isLikelyTypo(text);
+            if (quarantinedTypo && entry.Uses < 6)
+                continue;
+
             int minUses = isHighInfo ? 1 : 2;
             if (entry.Uses + entry.Accepts < minUses) continue;
 
@@ -383,7 +391,7 @@ public sealed class PersonalMemory
             double coverage = Math.Min(1.0, (double)normInput.Length / Math.Max(1, normText.Length));
             double baseScore = inputHasSpecial || isSpecial
                 ? 152.0
-                : (112.0 + rarity * 24.0);
+                : (quarantinedTypo ? 98.0 : 112.0 + rarity * 24.0);
             double score = ComputeAdaptiveScore(entry, baseScore, coverage, editDist, now);
 
             string lang = textIsAr ? "ar" : "en";
@@ -406,6 +414,17 @@ public sealed class PersonalMemory
                 int firstSpace = phrase.IndexOf(' ');
                 if (firstSpace <= 0) continue;
                 string firstWord = phrase.Substring(0, firstSpace);
+
+                // Don't surface combos containing a quarantined typo unless heavily used (6+) or explicitly accepted
+                if (isLikelyTypo != null && entry.Accepts == 0 && entry.Uses < 6)
+                {
+                    bool hasTypoWord = false;
+                    foreach (string w in phrase.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (isLikelyTypo(w)) { hasTypoWord = true; break; }
+                    }
+                    if (hasTypoWord) continue;
+                }
 
                 // Compute domain-agnostic Rarity (IDF) of the anchor word + Stickiness P(phrase | firstWord)
                 double rarity = getWordRarity != null ? getWordRarity(firstWord) : 0.7;
@@ -476,6 +495,7 @@ public sealed class PersonalMemory
     public SuggestionResult PredictNextAfterSpace(
         int maxSuggestions,
         Func<string, double>? getWordRarity = null,
+        Func<string, bool>? isLikelyTypo = null,
         long? customNowUnix = null)
     {
         List<string> ctx;
@@ -546,6 +566,11 @@ public sealed class PersonalMemory
             if (string.IsNullOrWhiteSpace(continuation))
                 continue;
             if (blockedSnap.Contains(continuation) || AreWordsSame(last1, continuation))
+                continue;
+
+            // Keep quarantined typos out of post-Space next-word suggestions
+            if (isLikelyTypo != null && entry.Accepts == 0 && entry.Uses < 6 &&
+                continuation.Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(isLikelyTypo))
                 continue;
 
             double stickiness = Math.Min(1.0, (entry.Uses + entry.Accepts * 1.5) / (last1Total + 0.5));

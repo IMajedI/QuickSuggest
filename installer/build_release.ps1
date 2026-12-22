@@ -9,7 +9,7 @@ Set-Location $root
 Write-Host "==> Building & running self-tests..."
 dotnet build -c Release
 Start-Process -FilePath "bin\Release\net8.0-windows\QuickSuggest.exe" -ArgumentList "--test" -Wait
-Get-Content "bin\Release\net8.0-windows\selftest_output.txt" -Encoding UTF8 | Select-String '^\[(DATASETS|COMBO|RANK|MEM|SEC)\]'
+Get-Content "bin\Release\net8.0-windows\selftest_output.txt" -Encoding UTF8 | Select-String '^\[(DATASETS|TYPO|COMBO|RANK|MEM|SEC)\]'
 Remove-Item "bin\Release\net8.0-windows\selftest_output.txt" -Force -ErrorAction SilentlyContinue
 
 Write-Host "==> Publishing self-contained win-x64..."

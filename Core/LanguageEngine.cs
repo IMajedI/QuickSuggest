@@ -441,7 +441,7 @@ public sealed class LanguageEngine
         // Special tokens (emails, phone numbers, handles, domains): search personal memory + smart email/domain completions
         if (PersonalMemory.ContainsSpecialTokenChar(rawInput))
         {
-            var specialHits = _personal.QueryPrefix(rawInput, isArabicScript, GetWordRarity, customNowUnix);
+            var specialHits = _personal.QueryPrefix(rawInput, isArabicScript, GetWordRarity, IsLikelyTypoOfCommonWord, customNowUnix);
             if (!settings.EnablePersonalLearning)
             {
                 // Keep stateless smart email/domain completions (e.g. "alex@" -> "alex@gmail.com") even if learning is paused
@@ -485,7 +485,7 @@ public sealed class LanguageEngine
 
         if (settings.EnablePersonalLearning)
         {
-            foreach (var p in _personal.QueryPrefix(rawInput, isArabicScript, GetWordRarity, customNowUnix))
+            foreach (var p in _personal.QueryPrefix(rawInput, isArabicScript, GetWordRarity, IsLikelyTypoOfCommonWord, customNowUnix))
                 AddOrUpdate(candidates, p.Text, p.LangCode, p.Score);
         }
 
@@ -511,7 +511,63 @@ public sealed class LanguageEngine
         if (!IsLoaded || !settings.EnablePersonalLearning || !settings.PredictNextWord)
             return new SuggestionResult(Array.Empty<SuggestionItem>(), false);
 
-        return _personal.PredictNextAfterSpace(settings.MaxSuggestions, GetWordRarity);
+        return _personal.PredictNextAfterSpace(settings.MaxSuggestions, GetWordRarity, IsLikelyTypoOfCommonWord);
+    }
+
+    /// <summary>
+    /// Detects whether an unknown lowercase word is likely an accidental typo of a common
+    /// dictionary word (e.g. "langues" -> "languages", "complate" -> "complete", "passirt" -> "passiert").
+    /// Leaves capitalized names/brands, emails/phones/IDs, short slang (&lt;4 chars),
+    /// existing dictionary/dialect words, and unrelated custom terms completely untouched.
+    /// </summary>
+    public bool IsLikelyTypoOfCommonWord(string token)
+    {
+        if (!IsLoaded || string.IsNullOrWhiteSpace(token) || token.Length < 4 || token.Length > 32)
+            return false;
+
+        if (PersonalMemory.ContainsSpecialTokenChar(token))
+            return false;
+
+        ScriptFamily script = DetectScript(token);
+        if (script == ScriptFamily.Other)
+            return false;
+
+        // Preserve capitalized names, German nouns, and brand/product terms
+        if (script is ScriptFamily.Latin or ScriptFamily.Cyrillic or ScriptFamily.Greek && token.Any(char.IsUpper))
+            return false;
+
+        string norm = NormalizeKey(token, script);
+        lock (_indexLock)
+        {
+            // If it already exists in ANY enabled language or dialect dataset (e.g. ar_syrian.txt or fr.txt), never quarantine
+            foreach (var idx in _indices.Values)
+            {
+                if (idx.Script != script) continue;
+                if (idx.DisplayForms.ContainsKey(norm))
+                    return false;
+            }
+
+            int maxDist = (script != ScriptFamily.Arabic && norm.Length >= 6) ? 2 : 1;
+
+            foreach (var idx in _indices.Values)
+            {
+                if (idx.Script != script) continue;
+                var hits = idx.SymSpell.Lookup(norm, global::SymSpell.Verbosity.Closest, maxDist);
+                foreach (var hit in hits)
+                {
+                    if (hit.distance == 0) continue;
+                    if (hit.distance == 2 && hit.term[0] != norm[0]) continue;
+                    if (!idx.DisplayForms.TryGetValue(hit.term, out var forms) || forms.Count == 0)
+                        continue;
+
+                    double normFreq = Math.Log10(forms[0].Count + 1.0) / idx.MaxLogFreq;
+                    if (normFreq >= 0.48)
+                        return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
