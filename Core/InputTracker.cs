@@ -532,6 +532,8 @@ public sealed class InputTracker : IDisposable
             await _observeSerial.WaitAsync();
             try
             {
+                if (_settings.OnlyInTextFields && !CaretLocator.IsEditableTextFocused())
+                    return;
                 bool allowLearn = _settings.EnablePersonalLearning && !PrivacyGuard.IsSensitiveContext();
                 _engine.ObserveCompletedToken(token, endedSentence, allowLearn);
             }
@@ -566,11 +568,20 @@ public sealed class InputTracker : IDisposable
             if (PrivacyGuard.IsSensitiveContext())
                 return;
 
-            var result = _engine.Suggest(wordSnapshot, _settings, primaryLangId);
+            // Never pop up when the user isn't actually focused in an editable text field
+            if (!_caretLocator.TryLocateEditableCaret(_settings.OnlyInTextFields, out var anchor))
+            {
+                _ = _uiDispatcher.BeginInvoke(() =>
+                {
+                    if (seq == Volatile.Read(ref _suggestSeq))
+                        HidePopupOnly();
+                });
+                return;
+            }
             if (seq != Volatile.Read(ref _suggestSeq))
                 return;
 
-            CaretAnchor anchor = result.Items.Count > 0 ? _caretLocator.LocateCaret() : default;
+            var result = _engine.Suggest(wordSnapshot, _settings, primaryLangId);
             if (seq != Volatile.Read(ref _suggestSeq))
                 return;
 
@@ -607,6 +618,9 @@ public sealed class InputTracker : IDisposable
             if (seq != Volatile.Read(ref _suggestSeq))
                 return;
 
+            if (!_caretLocator.TryLocateEditableCaret(_settings.OnlyInTextFields, out var anchor))
+                return;
+
             if (!CaretLocator.TryReadWordAtCaret(IsTokenChar, out string recoveredWord, out int recoveredOffset))
                 return;
 
@@ -626,10 +640,6 @@ public sealed class InputTracker : IDisposable
             }
 
             var result = _engine.Suggest(recoveredWord, _settings, primaryLangId);
-            if (seq != Volatile.Read(ref _suggestSeq))
-                return;
-
-            CaretAnchor anchor = result.Items.Count > 0 ? _caretLocator.LocateCaret() : default;
             if (seq != Volatile.Read(ref _suggestSeq))
                 return;
 
@@ -665,6 +675,10 @@ public sealed class InputTracker : IDisposable
         int seq = Interlocked.Increment(ref _suggestSeq);
         _ = Task.Run(async () =>
         {
+            bool isEditable = !_settings.OnlyInTextFields || _caretLocator.TryLocateEditableCaret(true, out _);
+            if (!isEditable)
+                return;
+
             bool isSensitive;
             await _observeSerial.WaitAsync();
             try
@@ -688,7 +702,8 @@ public sealed class InputTracker : IDisposable
             if (next.Items.Count == 0)
                 return;
 
-            var anchor = _caretLocator.LocateCaret();
+            if (!_caretLocator.TryLocateEditableCaret(_settings.OnlyInTextFields, out var anchor))
+                return;
             if (seq != Volatile.Read(ref _suggestSeq))
                 return;
 

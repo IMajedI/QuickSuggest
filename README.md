@@ -24,7 +24,7 @@ Windows' built-in hardware keyboard text suggestions rely on TSF (`TextInputHost
 - **Privacy & Fullscreen Auto-Pause guard:** Automatically skips Windows password fields, password managers (1Password, Bitwarden, KeePass, KeePassXC, LastPass, Dashlane, Proton Pass, Enpass, NordPass, Authy), credit card numbers (Luhn check), 4/6-digit PINs/OTPs, and API keys. Automatically goes **100% passthrough in DirectX fullscreen and borderless full-monitor applications** (plus any process you add to `excluded_apps.txt`) so keys and `SendInput` never interfere with fullscreen apps.
 
 ## Installation (Windows 10 / 11 x64)
-1. Download **`QuickSuggest-Setup-1.2.1.exe`** (or the portable `.zip`) from the [Releases](../../releases) page.
+1. Download **`QuickSuggest-Setup-1.2.2.exe`** (or the portable `.zip`) from the [Releases](../../releases) page.
 2. Run the installer and check any **Arabic & Dialects** or **World Languages** you want — Setup fetches your chosen open-source datasets live during installation (no admin rights or `.NET` runtime required!).
 3. *(Optional)* Right-click the blue **Q** tray icon → **Windows Typing Settings...** to turn off Windows' overlapping built-in hardware keyboard suggestions.
 

@@ -106,6 +106,158 @@ public sealed class CaretLocator
         }
     }
 
+    /// <summary>
+    /// Checks whether the currently focused control is an actual editable text input
+    /// (Win32 caret, UIA Edit, editable ComboBox, or editable Document/TextPattern with IsReadOnly == false)
+    /// and returns its screen anchor. Prevents the popup from appearing when browsing web pages,
+    /// pressing shortcuts on the desktop, or navigating file lists/buttons.
+    /// </summary>
+    public bool TryLocateEditableCaret(bool requireEditableField, out CaretAnchor anchor)
+    {
+        if (!requireEditableField)
+        {
+            anchor = LocateCaret();
+            return true;
+        }
+
+        anchor = default;
+        IntPtr fg = Win32.GetForegroundWindow();
+        if (fg == IntPtr.Zero)
+            return false;
+
+        // Tier 1: Classic Win32 active caret (Notepad, WordPad, Win32 Edit/RichEdit, Explorer rename/address bar)
+        if (TryGetWin32Caret(fg, out anchor))
+            return true;
+
+        // Tier 2: Windows UI Automation — verify the focused element is actually editable!
+        try
+        {
+            var focused = AutomationElement.FocusedElement;
+            if (focused == null)
+                return false;
+
+            if (!IsEditableUiaElement(focused))
+                return false;
+
+            if (TryGetUiaCaretFromElement(focused, out anchor))
+                return true;
+
+            // Focused element IS confirmed editable (e.g. an empty text box before caret rect is ready):
+            // fall back cleanly to last click / window anchor
+            anchor = LocateFallbackAnchor(fg);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Fast editable-field check (no caret geometry needed) used before learning tokens or
+    /// showing post-Space next-word suggestions.
+    /// </summary>
+    public static bool IsEditableTextFocused()
+    {
+        IntPtr fg = Win32.GetForegroundWindow();
+        if (fg == IntPtr.Zero) return false;
+
+        if (TryGetWin32Caret(fg, out _))
+            return true;
+
+        try
+        {
+            var focused = AutomationElement.FocusedElement;
+            return focused != null && IsEditableUiaElement(focused);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsEditableUiaElement(AutomationElement focused)
+    {
+        var current = focused.Current;
+        if (!current.IsEnabled || current.IsPassword)
+            return false;
+
+        var ctrlType = current.ControlType;
+
+        // Explicitly reject non-text interactive & container controls
+        if (ctrlType == ControlType.Button ||
+            ctrlType == ControlType.Hyperlink ||
+            ctrlType == ControlType.ListItem ||
+            ctrlType == ControlType.TreeItem ||
+            ctrlType == ControlType.MenuItem ||
+            ctrlType == ControlType.TabItem ||
+            ctrlType == ControlType.Image ||
+            ctrlType == ControlType.CheckBox ||
+            ctrlType == ControlType.RadioButton ||
+            ctrlType == ControlType.Slider ||
+            ctrlType == ControlType.ScrollBar ||
+            ctrlType == ControlType.ToolBar ||
+            ctrlType == ControlType.List ||
+            ctrlType == ControlType.Tree ||
+            ctrlType == ControlType.Table ||
+            ctrlType == ControlType.DataGrid ||
+            ctrlType == ControlType.Header ||
+            ctrlType == ControlType.Menu ||
+            ctrlType == ControlType.MenuBar ||
+            ctrlType == ControlType.StatusBar ||
+            ctrlType == ControlType.TitleBar ||
+            ctrlType == ControlType.Text)
+        {
+            return false;
+        }
+
+        // Check ValuePattern (present on <input>, <textarea>, contenteditable, Antigravity ComboBox chat input, URL bar)
+        bool hasValue = focused.TryGetCurrentPattern(ValuePattern.Pattern, out object? valObj) && valObj is ValuePattern vp;
+        if (hasValue)
+        {
+            bool isReadOnly = ((ValuePattern)valObj!).Current.IsReadOnly;
+            if (isReadOnly)
+                return false;
+
+            if (ctrlType == ControlType.Edit ||
+                ctrlType == ControlType.ComboBox ||
+                ctrlType == ControlType.Document ||
+                ctrlType == ControlType.Custom)
+            {
+                return true;
+            }
+        }
+
+        // Standard Edit control without explicit ReadOnly ValuePattern
+        if (ctrlType == ControlType.Edit)
+            return true;
+
+        // Document (Word, Win11 Notepad, rich-text editors, vs read-only browser web pages!)
+        if (ctrlType == ControlType.Document || ctrlType == ControlType.Custom || ctrlType == ControlType.Pane)
+        {
+            if (focused.TryGetCurrentPattern(TextPattern.Pattern, out object? tpObj) && tpObj is TextPattern tp)
+            {
+                var sel = tp.GetSelection();
+                if (sel is { Length: > 0 })
+                {
+                    object? roAttr = sel[0].GetAttributeValue(TextPattern.IsReadOnlyAttribute);
+                    if (roAttr is bool isRo)
+                        return !isRo;
+
+                    // On Chrome/Electron without ValuePattern and without IsReadOnlyAttribute=false,
+                    // a bare Document is a read-only web page (e.g. GitHub / YouTube), not an input box.
+                    if (string.Equals(current.FrameworkId, "Chrome", StringComparison.OrdinalIgnoreCase))
+                        return false;
+
+                    // Non-Chrome Document with live selection (e.g. Word, Windows Terminal, native rich edit)
+                    return ctrlType == ControlType.Document;
+                }
+            }
+        }
+
+        return false;
+    }
+
     public CaretAnchor LocateCaret()
     {
         IntPtr fg = Win32.GetForegroundWindow();
@@ -116,10 +268,15 @@ public sealed class CaretLocator
         if (TryGetWin32Caret(fg, out var win32Anchor))
             return win32Anchor;
 
-        // Tier 2: Windows UI Automation (works in Electron/Chromium/Antigravity/Edge/Word/Win11 Notepad)
+        // Tier 2: Windows UI Automation (works in Electron/Chromium/Edge/Word/Win11 Notepad)
         if (TryGetUiaCaret(out var uiaAnchor))
             return uiaAnchor;
 
+        return LocateFallbackAnchor(fg);
+    }
+
+    private CaretAnchor LocateFallbackAnchor(IntPtr fg)
+    {
         // Tier 3: Last mouse click inside the active window (great for custom canvases / terminals)
         if (fg == _lastClickWindow && Win32.GetWindowRect(fg, out var winRect))
         {
@@ -129,7 +286,6 @@ public sealed class CaretLocator
                 return new CaretAnchor(_lastClickScreen.X, _lastClickScreen.Y, 24, false);
             }
 
-            // Fallback to bottom-left-ish of foreground window (typical chat input area)
             double x = winRect.Left + Math.Min(120, (winRect.Right - winRect.Left) * 0.2);
             double y = winRect.Bottom - 110;
             return new CaretAnchor(x, y, 24, false);
@@ -174,6 +330,19 @@ public sealed class CaretLocator
         {
             var focused = AutomationElement.FocusedElement;
             if (focused == null) return false;
+            return TryGetUiaCaretFromElement(focused, out anchor);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TryGetUiaCaretFromElement(AutomationElement focused, out CaretAnchor anchor)
+    {
+        anchor = default;
+        try
+        {
 
             // Try standard TextPattern selection range (supported by Chromium, Electron, Edge, Word, Win11 Notepad)
             if (focused.TryGetCurrentPattern(TextPattern.Pattern, out object? pObj) && pObj is TextPattern tp)
