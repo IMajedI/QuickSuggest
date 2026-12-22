@@ -99,6 +99,7 @@ public partial class App : System.Windows.Application
 
         Task.Run(() =>
         {
+            PrivacyGuard.EnsureExcludedAppsFileExists();
             _engine.LoadDictionaries(dictDir, _settings, ramOnlyPersonal: _settings.RamOnlyPersonalMemory);
             Dispatcher.BeginInvoke(() =>
             {

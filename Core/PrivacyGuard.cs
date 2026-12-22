@@ -1,16 +1,21 @@
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text;
+using System.Windows.Forms;
 using QuickSuggest.Native;
 
 namespace QuickSuggest.Core;
 
 /// <summary>
-/// Keeps QuickSuggest from recording sensitive secrets:
+/// Privacy & Fullscreen Auto-Pause guard:
+/// - Auto-pauses completely (100% key passthrough, zero popups, zero SendInput) inside
+///   DirectX/exclusive fullscreen apps, borderless full-monitor apps, and any process listed
+///   in the user-editable excluded_apps.txt
 /// - Skips Windows password fields (UIA IsPassword) and known password managers
 /// - Filters out credit card numbers (Luhn-valid 13-19 digits), 4/6-digit OTP/PIN codes, and API keys/JWTs
-/// - Keeps emails, phone numbers (+49..., 0176...), names, and normal words/combos intact
 /// - Locks %APPDATA%\QuickSuggest NTFS ACL strictly to the current Windows user
 /// </summary>
 public static class PrivacyGuard
@@ -30,6 +35,18 @@ public static class PrivacyGuard
         "credentialuibroker"
     };
 
+    // Standard desktop shell, browser, editor, and chat apps that should remain active even when full-screened
+    private static readonly HashSet<string> StandardDesktopApps = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer", "ShellExperienceHost", "StartMenuExperienceHost", "SearchHost",
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc",
+        "code", "devenv", "rider64", "idea64", "pycharm64", "webstorm64",
+        "Antigravity", "Cursor", "Windsurf",
+        "Discord", "Slack", "Teams", "ms-teams", "Telegram", "WhatsApp",
+        "Obsidian", "Notion", "WINWORD", "EXCEL", "POWERPNT", "OUTLOOK",
+        "notepad", "notepad++", "WindowsTerminal", "pwsh", "powershell", "cmd"
+    };
+
     private static readonly string[] SecretPrefixes =
     {
         "sk-", "sk_live_", "sk_test_", "pk_live_", "rk_live_",
@@ -37,30 +54,185 @@ public static class PrivacyGuard
         "AIza", "xoxb-", "xoxp-", "xoxa-", "eyJ", "AKIA"
     };
 
+    private static HashSet<string> _userExcludedApps = new(StringComparer.OrdinalIgnoreCase);
+    private static DateTime _excludedFileLastWriteUtc = DateTime.MinValue;
+    private static readonly object _excludedLock = new();
+
     private static IntPtr _cachedProcHwnd = IntPtr.Zero;
+    private static string _cachedProcName = string.Empty;
     private static bool _cachedIsPasswordManager;
 
-    public static bool IsPasswordManagerForeground()
-    {
-        IntPtr fg = Win32.GetForegroundWindow();
-        if (fg == IntPtr.Zero) return false;
-        if (fg == _cachedProcHwnd) return _cachedIsPasswordManager;
+    private static IntPtr _cachedGameHwnd = IntPtr.Zero;
+    private static long _cachedGameTickMs;
+    private static bool _cachedIsGamePaused;
 
-        bool isPm = false;
+    public static void EnsureExcludedAppsFileExists()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppSettings.AppDataDir);
+            string path = AppSettings.ExcludedAppsPath;
+            if (!File.Exists(path))
+            {
+                string template = string.Join(Environment.NewLine, new[]
+                {
+                    "# QuickSuggest — Excluded Applications",
+                    "# Add one Windows process name per line (without .exe), e.g.:",
+                    "#   MyFullscreenApp",
+                    "#",
+                    "# DirectX exclusive fullscreen and borderless full-monitor apps are already",
+                    "# auto-paused automatically when Auto-Pause is enabled in Options.",
+                    "# Save this file and changes take effect within ~2 seconds."
+                });
+                File.WriteAllText(path, template, new UTF8Encoding(false));
+            }
+            ReloadUserExcludedAppsIfNeeded();
+        }
+        catch { }
+    }
+
+    public static void ReloadUserExcludedAppsIfNeeded()
+    {
+        try
+        {
+            string path = AppSettings.ExcludedAppsPath;
+            if (!File.Exists(path)) return;
+
+            DateTime lastWrite = File.GetLastWriteTimeUtc(path);
+            lock (_excludedLock)
+            {
+                if (lastWrite == _excludedFileLastWriteUtc)
+                    return;
+
+                var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string raw in File.ReadLines(path, Encoding.UTF8))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line.StartsWith('#')) continue;
+                    if (line.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                        line = line.Substring(0, line.Length - 4);
+                    if (line.Length > 0)
+                        set.Add(line);
+                }
+
+                _userExcludedApps = set;
+                _excludedFileLastWriteUtc = lastWrite;
+                _cachedGameHwnd = IntPtr.Zero;
+            }
+        }
+        catch { }
+    }
+
+    private static string GetForegroundProcessName(IntPtr fg)
+    {
+        if (fg == IntPtr.Zero) return string.Empty;
+        if (fg == _cachedProcHwnd) return _cachedProcName;
+
+        string name = string.Empty;
         try
         {
             Win32.GetWindowThreadProcessId(fg, out uint pid);
             if (pid != 0)
             {
                 using var proc = Process.GetProcessById((int)pid);
-                isPm = PasswordManagerProcesses.Contains(proc.ProcessName);
+                name = proc.ProcessName;
             }
         }
         catch { }
 
         _cachedProcHwnd = fg;
-        _cachedIsPasswordManager = isPm;
-        return isPm;
+        _cachedProcName = name;
+        _cachedIsPasswordManager = !string.IsNullOrEmpty(name) && PasswordManagerProcesses.Contains(name);
+        return name;
+    }
+
+    public static bool IsPasswordManagerForeground()
+    {
+        IntPtr fg = Win32.GetForegroundWindow();
+        if (fg == IntPtr.Zero) return false;
+        _ = GetForegroundProcessName(fg);
+        return _cachedIsPasswordManager;
+    }
+
+    /// <summary>
+    /// Fast, cached check returning true when QuickSuggest should go 100% passthrough because
+    /// a DirectX fullscreen app, borderless full-monitor app, or user-excluded process is focused.
+    /// </summary>
+    public static bool IsGameOrExcludedForeground(bool autoPauseInGames)
+    {
+        IntPtr fg = Win32.GetForegroundWindow();
+        if (fg == IntPtr.Zero) return false;
+
+        long nowMs = Environment.TickCount64;
+        if (fg == _cachedGameHwnd && (nowMs - _cachedGameTickMs) < 1500)
+            return _cachedIsGamePaused;
+
+        ReloadUserExcludedAppsIfNeeded();
+
+        bool paused = false;
+        string procName = GetForegroundProcessName(fg);
+
+        // 1. Always honor explicit user-excluded processes (excluded_apps.txt)
+        lock (_excludedLock)
+        {
+            if (!string.IsNullOrEmpty(procName) && _userExcludedApps.Contains(procName))
+                paused = true;
+        }
+
+        if (!paused && autoPauseInGames)
+        {
+            // 2. DirectX / exclusive fullscreen state via official Windows shell API
+            if (Win32.SHQueryUserNotificationState(out var qState) == 0 &&
+                qState == Win32.QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN)
+            {
+                paused = true;
+            }
+            // 3. Borderless full-monitor window (covers full monitor bounds including taskbar,
+            //    excluding desktop shell and standard browsers/editors/chat apps)
+            else if (!string.IsNullOrEmpty(procName) &&
+                     !StandardDesktopApps.Contains(procName) &&
+                     IsBorderlessFullMonitorWindow(fg))
+            {
+                paused = true;
+            }
+        }
+
+        _cachedGameHwnd = fg;
+        _cachedGameTickMs = nowMs;
+        _cachedIsGamePaused = paused;
+        return paused;
+    }
+
+    private static bool IsBorderlessFullMonitorWindow(IntPtr hwnd)
+    {
+        try
+        {
+            if (!Win32.GetWindowRect(hwnd, out var rect))
+                return false;
+
+            int w = rect.Right - rect.Left;
+            int h = rect.Bottom - rect.Top;
+            if (w < 640 || h < 480) return false;
+
+            var center = new Point((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
+            var bounds = Screen.FromPoint(center).Bounds;
+
+            return rect.Left <= bounds.Left + 2
+                && rect.Top <= bounds.Top + 2
+                && rect.Right >= bounds.Right - 2
+                && rect.Bottom >= bounds.Bottom - 2;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool IsProcessExcludedByUser(string procName)
+    {
+        if (string.IsNullOrWhiteSpace(procName)) return false;
+        lock (_excludedLock)
+            return _userExcludedApps.Contains(procName);
     }
 
     public static bool IsSensitiveContext()
@@ -73,19 +245,15 @@ public static class PrivacyGuard
         if (string.IsNullOrWhiteSpace(token)) return true;
         string t = token.Trim();
 
-        // 1. Known API key / token prefixes
         foreach (string prefix in SecretPrefixes)
         {
             if (t.StartsWith(prefix, StringComparison.Ordinal))
                 return true;
         }
 
-        // 2. Standalone 4-digit PINs or 6-digit 2FA/OTP codes (phone numbers are 7+ digits or start with +/0)
         if ((t.Length == 4 || t.Length == 6) && t.All(char.IsDigit))
             return true;
 
-        // 3. Credit card numbers: 13-19 digits (optional dashes), NOT starting with '+' or '0' (keeps phone numbers!),
-        //    and passing the Luhn mathematical checksum
         if (!t.StartsWith('+') && !t.StartsWith('0') && !t.Contains('@'))
         {
             string digitsOnly = new string(t.Where(char.IsDigit).ToArray());
@@ -94,7 +262,6 @@ public static class PrivacyGuard
                 return true;
         }
 
-        // 4. Long random high-entropy secret strings (28+ chars with upper+lower+digits and no '@' or spaces)
         if (t.Length >= 28 && !t.Contains('@') && !t.Contains(' '))
         {
             bool hasUpper = t.Any(char.IsUpper);
@@ -125,9 +292,6 @@ public static class PrivacyGuard
         return sum % 10 == 0;
     }
 
-    /// <summary>
-    /// Restricts the QuickSuggest AppData directory NTFS permissions to ONLY the current Windows user.
-    /// </summary>
     public static void RestrictDirectoryToCurrentUser(string dirPath)
     {
         try

@@ -142,6 +142,7 @@ public sealed class TrayManager : IDisposable
         menu.Items.Add(_langMenu);
 
         var optsMenu = new ToolStripMenuItem("Options");
+        AddToggle(optsMenu, "Auto-pause in fullscreen apps", () => _settings.AutoPauseInGames, v => _settings.AutoPauseInGames = v);
         AddToggle(optsMenu, "Learn frequent words, emails, numbers & combos (encrypted)", () => _settings.EnablePersonalLearning, v => _settings.EnablePersonalLearning = v);
         var ramOnlyItem = new ToolStripMenuItem("RAM-only memory (wipe on exit, don't save to disk)")
         {
@@ -180,6 +181,14 @@ public sealed class TrayManager : IDisposable
         menu.Items.Add(winSettingsItem);
 
         menu.Items.Add(new ToolStripSeparator());
+
+        var editExcluded = new ToolStripMenuItem("Edit Excluded Apps...");
+        editExcluded.Click += (_, _) =>
+        {
+            PrivacyGuard.EnsureExcludedAppsFileExists();
+            Process.Start(new ProcessStartInfo(AppSettings.ExcludedAppsPath) { UseShellExecute = true });
+        };
+        menu.Items.Add(editExcluded);
 
         var openDict = new ToolStripMenuItem("Open Bundled Dictionaries Folder");
         openDict.Click += (_, _) =>

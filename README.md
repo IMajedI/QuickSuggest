@@ -20,10 +20,10 @@ Windows' built-in hardware keyboard text suggestions rely on TSF (`TextInputHost
   - **Stutter guard:** Automatically rejects repeated consecutive words (`hello hello`, `ich ich`).
   - **Encrypted at rest:** Stored locally in `%APPDATA%\QuickSuggest\` using **Windows DPAPI (`CurrentUser`)** + user-only NTFS folder permissions (plus optional **RAM-only mode** and 1-click **Clear Personal Memory**).
 - **Smart `@` email & web domain autocomplete:** Typing `alex@` immediately suggests popular email domains (`@gmail.com`, `@outlook.com`, `@icloud.com`, `@gmx.de`, `@web.de`, etc.).
-- **Privacy guard:** Automatically skips Windows password fields, password managers (1Password, Bitwarden, KeePass, KeePassXC, LastPass, Dashlane, Proton Pass, Enpass, NordPass, Authy), credit card numbers (Luhn check), 4/6-digit PINs/OTPs, and API keys.
+- **Privacy & Fullscreen Auto-Pause guard:** Automatically skips Windows password fields, password managers (1Password, Bitwarden, KeePass, KeePassXC, LastPass, Dashlane, Proton Pass, Enpass, NordPass, Authy), credit card numbers (Luhn check), 4/6-digit PINs/OTPs, and API keys. Automatically goes **100% passthrough in DirectX fullscreen and borderless full-monitor applications** (plus any process you add to `excluded_apps.txt`) so keys and `SendInput` never interfere with fullscreen apps.
 
 ## Installation (Windows 10 / 11 x64)
-1. Download **`QuickSuggest-Setup-1.0.0.exe`** (or the portable `.zip`) from the [Releases](../../releases) page.
+1. Download **`QuickSuggest-Setup-1.0.1.exe`** (or the portable `.zip`) from the [Releases](../../releases) page.
 2. Run the installer (no admin rights or `.NET` runtime required — fully self-contained!).
 3. *(Optional)* Right-click the blue **Q** tray icon → **Windows Typing Settings...** to turn off Windows' overlapping built-in hardware keyboard suggestions.
 

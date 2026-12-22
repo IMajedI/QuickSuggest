@@ -14,6 +14,7 @@ public sealed class AppSettings
     /// </summary>
     public HashSet<string> DisabledDatasets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    public bool AutoPauseInGames { get; set; } = true;
     public bool EnablePersonalLearning { get; set; } = true;
     public bool RamOnlyPersonalMemory { get; set; } = false;
     public bool PredictNextWord { get; set; } = true;
@@ -28,6 +29,7 @@ public sealed class AppSettings
         "QuickSuggest");
 
     public static string UserDictionariesDir => Path.Combine(AppDataDir, "dictionaries");
+    public static string ExcludedAppsPath => Path.Combine(AppDataDir, "excluded_apps.txt");
     private static readonly string SettingsPath = Path.Combine(AppDataDir, "settings.json");
     public static string PersonalDictPath => Path.Combine(AppDataDir, "personal.dat");
     public static string PersonalPhrasesPath => Path.Combine(AppDataDir, "phrases.dat");

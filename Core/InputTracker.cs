@@ -153,6 +153,14 @@ public sealed class InputTracker : IDisposable
         if (!_settings.Enabled)
             return Win32.CallNextHookEx(_kbHook, nCode, wParam, lParam);
 
+        // Fullscreen / Excluded Apps guard: 100% passthrough — zero popups, zero intercepted keys, zero SendInput
+        if (PrivacyGuard.IsGameOrExcludedForeground(_settings.AutoPauseInGames))
+        {
+            if (_popupVisible || _currentWord.Length > 0)
+                ResetState(clearPhraseContext: true);
+            return Win32.CallNextHookEx(_kbHook, nCode, wParam, lParam);
+        }
+
         if (IsModifierKey(kb.vkCode))
             return Win32.CallNextHookEx(_kbHook, nCode, wParam, lParam);
 
