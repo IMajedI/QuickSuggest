@@ -302,6 +302,121 @@ public sealed class PersonalMemory
     }
 
     /// <summary>
+    /// Category-free smart paste learner:
+    /// When the user pastes a short, clean single token or 2-4 token chunk (e.g. email, phone number,
+    /// name, address, handle, short phrase) into an editable text field, learns it automatically
+    /// with intentional-reuse weight while rejecting multi-line text, long paragraphs, code syntax,
+    /// and clipboard passwords/secrets.
+    /// </summary>
+    public bool ObservePastedText(string rawPastedText)
+    {
+        if (string.IsNullOrWhiteSpace(rawPastedText))
+            return false;
+
+        // Reject multi-line pastes (paragraphs, chat logs, code blocks)
+        if (rawPastedText.IndexOfAny(new[] { '\r', '\n', '\t' }) >= 0)
+            return false;
+
+        string trimmed = rawPastedText.Trim();
+        if (trimmed.Length < 2 || trimmed.Length > 72)
+            return false;
+
+        // Reject code/query-string syntax noise
+        if (trimmed.IndexOfAny(new[] { '{', '}', ';', '<', '>', '=', '\\', '`', '$', '|', '^', '~', '*', '?' }) >= 0)
+            return false;
+
+        // Reject long URLs with paths/schemes (short domain/email tokens are fine)
+        if (trimmed.Contains("://", StringComparison.Ordinal))
+            return false;
+
+        string[] rawTokens = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (rawTokens.Length == 0 || rawTokens.Length > 4)
+            return false;
+
+        var cleanedTokens = new List<string>(rawTokens.Length);
+        foreach (string rt in rawTokens)
+        {
+            string ct = CleanEdgePunctuation(rt);
+            if (ct.Length == 0 || !ct.Any(char.IsLetterOrDigit))
+                return false;
+            if (PrivacyGuard.IsLikelyClipboardPassword(ct))
+                return false;
+            cleanedTokens.Add(ct);
+        }
+
+        // Also check the combined compact string (catches spaced credit cards like "4532 0151 1283 0366")
+        string compactDigits = new string(trimmed.Where(char.IsDigit).ToArray());
+        if (!trimmed.StartsWith('+') && !trimmed.StartsWith('0') &&
+            trimmed.All(c => char.IsDigit(c) || c is ' ' or '-') &&
+            compactDigits.Length is >= 13 and <= 19 &&
+            PrivacyGuard.IsSensitiveToken(compactDigits))
+        {
+            return false;
+        }
+
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        lock (_lock)
+        {
+            if (cleanedTokens.Count == 1)
+            {
+                string tok = cleanedTokens[0];
+                bool hasLetter = tok.Any(char.IsLetter);
+                int digitCount = tok.Count(char.IsDigit);
+                if (tok.Length < 2 || (!hasLetter && digitCount < 3))
+                    return false;
+
+                if (!_blocked.Contains(tok))
+                {
+                    // Intentional paste gives +2 uses so single pasted unique tokens surface right away
+                    // (still subject to Typo Quarantine & Frecency/Ignore decay!)
+                    TouchEntry(_tokens, tok, now, addUses: 2, addAccepts: 0);
+                }
+
+                // Also connect with any previous context token if user pasted mid-sentence
+                if (_contextTokens.Count >= 1 && !AreWordsSame(_contextTokens[^1], tok))
+                {
+                    string bigram = $"{_contextTokens[^1]} {tok}";
+                    if (bigram.Length <= 80 && !_blocked.Contains(bigram) && !IsStutterPhrase(bigram))
+                        TouchEntry(_phrases, bigram, now, addUses: 1, addAccepts: 0);
+                }
+
+                if (_contextTokens.Count == 0 || !AreWordsSame(_contextTokens[^1], tok))
+                {
+                    _contextTokens.Add(tok);
+                    if (_contextTokens.Count > 3)
+                        _contextTokens.RemoveAt(0);
+                }
+            }
+            else
+            {
+                string fullPhrase = string.Join(' ', cleanedTokens);
+                if (IsStutterPhrase(fullPhrase) || _blocked.Contains(fullPhrase))
+                    return false;
+
+                // Record constituent standalone tokens
+                foreach (string tok in cleanedTokens)
+                {
+                    bool hasLetter = tok.Any(char.IsLetter);
+                    int digitCount = tok.Count(char.IsDigit);
+                    if (tok.Length >= 2 && (hasLetter || digitCount >= 3) && !_blocked.Contains(tok))
+                        TouchEntry(_tokens, tok, now, addUses: 1, addAccepts: 0);
+                }
+
+                // Record the exact pasted multi-token unit with intentional paste weight (+2 uses)
+                TouchEntry(_phrases, fullPhrase, now, addUses: 2, addAccepts: 0);
+
+                // Keep context synced with end of pasted phrase
+                _contextTokens.Clear();
+                foreach (string tok in cleanedTokens.TakeLast(3))
+                    _contextTokens.Add(tok);
+            }
+        }
+
+        Save();
+        return true;
+    }
+
+    /// <summary>
     /// Unified statistical ranking (category-free) combining:
     /// - Rarity / Information Content (IDF) of the token
     /// - Conditional Stickiness P(combo | firstWord) = comboUses / firstWordUses

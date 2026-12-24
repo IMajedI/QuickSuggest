@@ -152,6 +152,7 @@ public sealed class TrayManager : IDisposable
         AddToggle(optsMenu, "Only show inside editable text fields", () => _settings.OnlyInTextFields, v => _settings.OnlyInTextFields = v);
         AddToggle(optsMenu, "Auto-pause in fullscreen apps", () => _settings.AutoPauseInGames, v => _settings.AutoPauseInGames = v);
         AddToggle(optsMenu, "Learn frequent words, emails, numbers & combos (encrypted)", () => _settings.EnablePersonalLearning, v => _settings.EnablePersonalLearning = v);
+        AddToggle(optsMenu, "Learn short pasted tokens & combos (Ctrl+V)", () => _settings.LearnFromPaste, v => _settings.LearnFromPaste = v);
         var ramOnlyItem = new ToolStripMenuItem("RAM-only memory (wipe on exit, don't save to disk)")
         {
             Checked = _settings.RamOnlyPersonalMemory,

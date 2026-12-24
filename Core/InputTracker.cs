@@ -271,6 +271,20 @@ public sealed class InputTracker : IDisposable
             }
         }
 
+        // === Smart Paste Learning: catch Ctrl+V / Shift+Insert without blocking the paste! ===
+        bool isCtrlV = ctrl && !alt && !win && !shift && kb.vkCode == 'V';
+        bool isShiftInsert = shift && !ctrl && !alt && !win && kb.vkCode == Win32.VK_INSERT;
+        if (isCtrlV || isShiftInsert)
+        {
+            _justClicked = false;
+            ResetState(clearPhraseContext: false);
+
+            if (_settings.EnablePersonalLearning && _settings.LearnFromPaste)
+                CapturePasteOnUiThread();
+
+            return Win32.CallNextHookEx(_kbHook, nCode, wParam, lParam);
+        }
+
         // Ctrl/Win/Alt shortcuts (except AltGr) reset buffer
         if ((ctrl && !altGr) || win || (alt && !altGr))
         {
@@ -523,6 +537,43 @@ public sealed class InputTracker : IDisposable
             EnqueueObserveToken(pending, endedSentence: true);
         else if (clearPhraseContext)
             EnqueueClearContext();
+    }
+
+    private void CapturePasteOnUiThread()
+    {
+        // Read clipboard safely on WPF STA UI thread right after Ctrl+V, then validate & learn asynchronously
+        _ = _uiDispatcher.BeginInvoke(() =>
+        {
+            string? clipText = null;
+            try
+            {
+                if (System.Windows.Clipboard.ContainsText())
+                    clipText = System.Windows.Clipboard.GetText();
+            }
+            catch { }
+
+            if (string.IsNullOrWhiteSpace(clipText))
+                return;
+
+            string snapshot = clipText;
+            _ = Task.Run(async () =>
+            {
+                await _observeSerial.WaitAsync();
+                try
+                {
+                    if (PrivacyGuard.IsSensitiveContext())
+                        return;
+                    if (_settings.OnlyInTextFields && !CaretLocator.IsEditableTextFocused())
+                        return;
+
+                    _engine.ObservePastedText(snapshot, _settings.EnablePersonalLearning && _settings.LearnFromPaste);
+                }
+                finally
+                {
+                    _observeSerial.Release();
+                }
+            });
+        });
     }
 
     private void EnqueueObserveToken(string token, bool endedSentence)

@@ -56,6 +56,7 @@ public static class Win32
     public const ushort VK_UP = 0x26;
     public const ushort VK_RIGHT = 0x27;
     public const ushort VK_DOWN = 0x28;
+    public const ushort VK_INSERT = 0x2D;
     public const ushort VK_DELETE = 0x2E;
     public const ushort VK_LWIN = 0x5B;
     public const ushort VK_RWIN = 0x5C;

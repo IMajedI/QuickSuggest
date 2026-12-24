@@ -757,6 +757,13 @@ public sealed class LanguageEngine
             _personal.ClearContext();
     }
 
+    public bool ObservePastedText(string pastedText, bool allowLearning)
+    {
+        if (!IsLoaded || !allowLearning || string.IsNullOrWhiteSpace(pastedText))
+            return false;
+        return _personal.ObservePastedText(pastedText);
+    }
+
     public void RecordAcceptedSuggestion(string text, string langCode, bool allowLearning)
     {
         if (!string.IsNullOrEmpty(langCode) && DetectScript(text) == ScriptFamily.Latin)

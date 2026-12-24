@@ -17,6 +17,7 @@ public sealed class AppSettings
     public bool AutoPauseInGames { get; set; } = true;
     public bool OnlyInTextFields { get; set; } = true;
     public bool EnablePersonalLearning { get; set; } = true;
+    public bool LearnFromPaste { get; set; } = true;
     public bool RamOnlyPersonalMemory { get; set; } = false;
     public bool PredictNextWord { get; set; } = true;
     public bool AddSpaceAfterAccept { get; set; } = true;

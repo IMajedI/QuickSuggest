@@ -274,6 +274,45 @@ public static class PrivacyGuard
         return false;
     }
 
+    /// <summary>
+    /// Extra safety check for clipboard pastes: blocks likely copied passwords
+    /// (single tokens mixing upper + lower + digit + symbol, without email @domain structure)
+    /// while keeping emails, phone numbers, names, addresses, and normal tokens intact.
+    /// </summary>
+    public static bool IsLikelyClipboardPassword(string token)
+    {
+        if (IsSensitiveToken(token))
+            return true;
+
+        string t = token.Trim();
+        if (t.Length < 8 || t.Contains(' '))
+            return false;
+
+        // Emails like "Alex.Miller99@gmail.com" have '@' followed by a dot in the domain -> NOT a password
+        int at = t.IndexOf('@');
+        if (at > 0 && t.IndexOf('.', at + 1) > at + 1)
+            return false;
+
+        bool hasUpper = false, hasLower = false, hasDigit = false, hasSymbol = false;
+        foreach (char c in t)
+        {
+            if (char.IsUpper(c)) hasUpper = true;
+            else if (char.IsLower(c)) hasLower = true;
+            else if (char.IsDigit(c)) hasDigit = true;
+            else if (!char.IsWhiteSpace(c)) hasSymbol = true;
+        }
+
+        // Classic generated password pattern: all 4 character classes (upper+lower+digit+symbol)
+        if (hasUpper && hasLower && hasDigit && hasSymbol)
+            return true;
+
+        // 12+ char mixed upper+lower+digit string containing non-standard symbols like !#$%^&*
+        if (t.Length >= 12 && hasDigit && (hasUpper || hasLower) && t.IndexOfAny(new[] { '!', '#', '$', '%', '^', '&', '*', '?', '~' }) >= 0)
+            return true;
+
+        return false;
+    }
+
     private static bool PassesLuhn(string digits)
     {
         int sum = 0;

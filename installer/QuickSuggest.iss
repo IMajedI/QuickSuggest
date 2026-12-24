@@ -1,5 +1,5 @@
 #define MyAppName "QuickSuggest"
-#define MyAppVersion "1.2.2"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "QuickSuggest Open Source"
 #define MyAppURL "https://github.com/IMajedI/QuickSuggest"
 #define MyAppExeName "QuickSuggest.exe"

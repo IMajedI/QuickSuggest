@@ -296,6 +296,29 @@ public partial class App : System.Windows.Application
         bool intentionalSlangKept = slangRes.Items.Any(x => x.Text.Equals("kinda", StringComparison.OrdinalIgnoreCase));
         lines.Add($"[TYPO] languesQuarantined={languesQuarantined} | complateQuarantined={complateQuarantined} | passirtQuarantined={passirtQuarantined} | intentionalSlang6xKept={intentionalSlangKept}");
 
+        // f) Smart Paste Learning tests (category-free: emails, spaced phone numbers, short phrases, unique terms —
+        //    while strictly rejecting copied passwords, spaced credit cards, multi-line text, and code!)
+        bool pEmail = testEngine.ObservePastedText("alex.miller@gmail.com", allowLearning: true);
+        bool pPhone = testEngine.ObservePastedText("+49 176 9876543", allowLearning: true);
+        bool pPhrase = testEngine.ObservePastedText("Berliner Platz 12", allowLearning: true);
+        bool pCustom = testEngine.ObservePastedText("antigravity", allowLearning: true);
+        bool pPasswordRejected = !testEngine.ObservePastedText("Tr0ub4dor&3!", allowLearning: true);
+        bool pCardRejected = !testEngine.ObservePastedText("4532 0151 1283 0366", allowLearning: true);
+        bool pMultilineRejected = !testEngine.ObservePastedText("Line one\nLine two", allowLearning: true);
+        bool pCodeRejected = !testEngine.ObservePastedText("var x = { a: 1 };", allowLearning: true);
+
+        var pastedEmailHit = testEngine.Suggest("alex.", settings, 0x09, nowUnix);
+        var pastedPhoneHit = testEngine.Suggest("+49", settings, 0x07, nowUnix);
+        var pastedPhraseHit = testEngine.Suggest("Berli", settings, 0x07, nowUnix);
+        var pastedCustomHit = testEngine.Suggest("antig", settings, 0x09, nowUnix);
+
+        bool pasteSuggestsAll = pastedEmailHit.Items.Any(x => x.Text == "alex.miller@gmail.com")
+            && pastedPhoneHit.Items.Any(x => x.Text == "+49 176 9876543")
+            && pastedPhraseHit.Items.Any(x => x.Text == "Berliner Platz 12")
+            && pastedCustomHit.Items.Any(x => x.Text == "antigravity");
+
+        lines.Add($"[PASTE] learned={pEmail && pPhone && pPhrase && pCustom} | suggestsAll={pasteSuggestsAll} | blockedPassword={pPasswordRejected} | blockedSpacedCard={pCardRejected} | blockedMultiline={pMultilineRejected} | blockedCode={pCodeRejected}");
+
         lines.Add($"[COMBO] 'Muste' => {string.Join(" | ", addrPrefix.Items.Select(x => x.Text))}");
         lines.Add($"[COMBO] 'Musterstrase' => {string.Join(" | ", addrTypo.Items.Select(x => x.Text))}");
         lines.Add($"[COMBO] 'Vitam' => {string.Join(" | ", vitaminPrefix.Items.Select(x => x.Text))}");
